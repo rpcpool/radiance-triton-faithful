@@ -1,6 +1,7 @@
 package createcar
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -477,12 +478,34 @@ func getRandomBytes(l int) []byte {
 	return b
 }
 
+// sortRewardsByPubkey orders rewards by pubkey, then by encoded bytes, so the
+// order never depends on the source ledger when one pubkey has several rewards.
 func sortRewardsByPubkey(rewards *confirmed_block.Rewards) {
-	// Sort rewards by Pubkey for consistent output.
-	if rewards != nil && rewards.Rewards != nil {
-		sort.Slice(rewards.Rewards, func(i, j int) bool {
-			return rewards.Rewards[i].Pubkey < rewards.Rewards[j].Pubkey
-		})
+	if rewards == nil || len(rewards.Rewards) < 2 {
+		return
+	}
+	type keyed struct {
+		reward  *confirmed_block.Reward
+		encoded []byte
+	}
+	opts := proto.MarshalOptions{Deterministic: true}
+	items := make([]keyed, len(rewards.Rewards))
+	for i, r := range rewards.Rewards {
+		// Marshal keeps unknown fields, so they take part in the tie-break too.
+		encoded, err := opts.Marshal(r)
+		if err != nil {
+			klog.Errorf("failed to marshal reward for sorting: %v", err)
+		}
+		items[i] = keyed{reward: r, encoded: encoded}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if a, b := items[i].reward.Pubkey, items[j].reward.Pubkey; a != b {
+			return a < b
+		}
+		return bytes.Compare(items[i].encoded, items[j].encoded) < 0
+	})
+	for i := range items {
+		rewards.Rewards[i] = items[i].reward
 	}
 }
 
